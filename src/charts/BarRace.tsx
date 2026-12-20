@@ -162,8 +162,6 @@ export const BarRace: React.FC<BarRaceProps> = ({
                 </pattern>
               </defs>
             )}
-
-            {/* Period stamp aligned in top-left gutter above the label column */}
             {shownPeriod && (
               <g opacity={axisProgress}>
                 {isBlock && (
@@ -210,7 +208,6 @@ export const BarRace: React.FC<BarRaceProps> = ({
                 </text>
               </g>
             )}
-
             <Axis
               orientation="top"
               ticks={layout.ticks}
@@ -223,7 +220,6 @@ export const BarRace: React.FC<BarRaceProps> = ({
               theme={activeTheme}
               progress={axisProgress}
             />
-
             {isRuled && (
               <line
                 x1={layout.plotRect.x}
@@ -235,7 +231,6 @@ export const BarRace: React.FC<BarRaceProps> = ({
                 opacity={axisProgress}
               />
             )}
-
             {sortedRows.map((row) => {
               const rowOpacity = revealProgress(row.buildProgress, 0.05, 0.35);
               const emphasis = row.isLeader || row.highlighted;
@@ -250,6 +245,8 @@ export const BarRace: React.FC<BarRaceProps> = ({
                   : pickInsideInk(fill, activeTheme)
                 : activeTheme.ink;
               const rankText = String(Math.round(row.rank) + 1).padStart(isRuled ? 2 : 1, '0');
+              const lines = row.labelLines.length > 0 ? row.labelLines : [row.labelText];
+              const lineH = row.labelFontSize * 1.12;
 
               return (
                 <g key={row.id} opacity={rowOpacity}>
@@ -276,18 +273,21 @@ export const BarRace: React.FC<BarRaceProps> = ({
                   >
                     {rankText}
                   </text>
-                  <text
-                    x={row.labelBox.x + row.labelBox.width}
-                    y={textY}
-                    textAnchor="end"
-                    dominantBaseline="middle"
-                    fill={activeTheme.ink}
-                    fontFamily={activeTheme.fonts.text}
-                    fontSize={row.labelFontSize}
-                    fontWeight={emphasis || isBlock ? 700 : 500}
-                  >
-                    {row.labelText}
-                  </text>
+                  {lines.map((ln, idx) => (
+                    <text
+                      key={idx}
+                      x={row.labelBox.x + row.labelBox.width}
+                      y={row.labelBox.y + (idx + 0.5) * lineH}
+                      textAnchor="end"
+                      dominantBaseline="middle"
+                      fill={activeTheme.ink}
+                      fontFamily={activeTheme.fonts.text}
+                      fontSize={row.labelFontSize}
+                      fontWeight={emphasis || isBlock ? 700 : 500}
+                    >
+                      {ln}
+                    </text>
+                  ))}
                   <rect
                     x={row.barRect.x}
                     y={row.barRect.y}

@@ -5,7 +5,7 @@ import { resolveTheme } from '../core/theme';
 import { ThemeProvider } from '../core/ThemeContext';
 import type { ChartBase, Rect, Theme } from '../core/types';
 import { Headline, measureHeadline, type HeadlineMetrics } from './Headline';
-import { Source } from './Source';
+import { Source, measureSource } from './Source';
 
 export interface FrameLayout {
   width: number;
@@ -15,6 +15,7 @@ export interface FrameLayout {
   plot: Rect;
   footer: Rect;
   headline: HeadlineMetrics;
+  sourceLines: string[];
 }
 
 export interface FrameLayoutInput {
@@ -23,6 +24,7 @@ export interface FrameLayoutInput {
   title: string;
   subtitle?: string;
   source?: string;
+  note?: string;
   theme: Theme;
 }
 
@@ -32,6 +34,7 @@ export const computeFrameLayout = ({
   title,
   subtitle,
   source,
+  note,
   theme,
 }: FrameLayoutInput): FrameLayout => {
   const safeW = Math.max(320, width);
@@ -43,9 +46,10 @@ export const computeFrameLayout = ({
   const innerW = Math.max(160, safeW - padX * 2);
 
   const headline = measureHeadline(title, subtitle, innerW, scale, theme);
-  const footerH = source ? Math.round(46 * scale) : 0;
+  const srcMetrics = measureSource(source, note, innerW, scale, theme);
+  const footerH = srcMetrics.height;
   const gapTop = Math.round(22 * scale);
-  const gapBottom = source ? Math.round(18 * scale) : 0;
+  const gapBottom = footerH > 0 ? Math.round(18 * scale) : 0;
   const plotY = padTop + headline.height + gapTop;
   const plotH = Math.max(120, safeH - plotY - padBottom - footerH - gapBottom);
 
@@ -55,13 +59,9 @@ export const computeFrameLayout = ({
     scale,
     header: { x: padX, y: padTop, width: innerW, height: headline.height },
     plot: { x: padX, y: plotY, width: innerW, height: plotH },
-    footer: {
-      x: padX,
-      y: safeH - padBottom - footerH,
-      width: innerW,
-      height: footerH,
-    },
+    footer: { x: padX, y: safeH - padBottom - footerH, width: innerW, height: footerH },
     headline,
+    sourceLines: srcMetrics.sourceLines,
   };
 };
 
@@ -84,7 +84,7 @@ export const Frame: React.FC<FrameProps> = ({
   const frame = useCurrentFrame();
   const { width, height, fps, durationInFrames } = useVideoConfig();
   const theme = resolveTheme(themeProp);
-  const layout = computeFrameLayout({ width, height, title, subtitle, source, theme });
+  const layout = computeFrameLayout({ width, height, title, subtitle, source, note, theme });
   const budget = timelineBudget(durationInFrames, fps, enter, exit);
   const opacity = envelopeOpacity(frame, fps, durationInFrames, enter, exit);
   const headerProgress = revealProgress(frame, budget.enterFrame, Math.round(fps * 0.35));

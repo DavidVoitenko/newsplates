@@ -38,7 +38,7 @@ const renderBandFill = (
   chrome: LineChromeColors,
   isWire: boolean,
   opacity: number,
-): React.ReactNode => (
+) => (
   <g opacity={opacity}>
     <rect
       x={band.x}
@@ -48,26 +48,19 @@ const renderBandFill = (
       fill={chrome.bandFill}
       fillOpacity={chrome.bandFillOpacity}
     />
-    <line
-      x1={band.x}
-      y1={band.y}
-      x2={band.x}
-      y2={band.y + band.height}
-      stroke={chrome.bandStroke}
-      strokeWidth={isWire ? 1.5 : 1.25}
-      strokeDasharray={isWire ? '4 4' : '5 5'}
-      opacity={isWire ? 0.55 : 0.85}
-    />
-    <line
-      x1={band.x + band.width}
-      y1={band.y}
-      x2={band.x + band.width}
-      y2={band.y + band.height}
-      stroke={chrome.bandStroke}
-      strokeWidth={isWire ? 1.5 : 1.25}
-      strokeDasharray={isWire ? '4 4' : '5 5'}
-      opacity={isWire ? 0.55 : 0.85}
-    />
+    {[band.x, band.x + band.width].map((x, idx) => (
+      <line
+        key={idx}
+        x1={x}
+        y1={band.y}
+        x2={x}
+        y2={band.y + band.height}
+        stroke={chrome.bandStroke}
+        strokeWidth={isWire ? 1.5 : 1.25}
+        strokeDasharray={isWire ? '4 4' : '5 5'}
+        opacity={isWire ? 0.55 : 0.85}
+      />
+    ))}
   </g>
 );
 
@@ -76,7 +69,7 @@ const renderBandHeader = (
   chrome: LineChromeColors,
   theme: Theme,
   opacity: number,
-): React.ReactNode => (
+) => (
   <g opacity={opacity}>
     <line
       x1={band.x}
@@ -125,7 +118,7 @@ const renderEventMarker = (
   theme: Theme,
   opacity: number,
   key: number,
-): React.ReactNode => {
+) => {
   const isWire = theme.frame === 'block';
   const stroke = isWire ? theme.ink : theme.accent;
   return (
@@ -180,7 +173,7 @@ const renderEndMarker = (
   hasHighlight: boolean,
   theme: Theme,
   scale: number,
-): React.ReactNode => {
+) => {
   const isWire = theme.frame === 'block';
   const isPrimary = hasHighlight ? end.highlighted : end.seriesIndex === 0;
   if (isWire && !isPrimary) {
@@ -319,9 +312,7 @@ export const LineChart: React.FC<LineChartProps> = ({
                 );
               })}
             </defs>
-
             {layout.band && renderBandFill(layout.band, chrome, isWire, axisProgress)}
-
             <Axis
               orientation="left"
               ticks={layout.yTicks}
@@ -334,7 +325,6 @@ export const LineChart: React.FC<LineChartProps> = ({
               theme={activeTheme}
               progress={axisProgress}
             />
-
             <g opacity={axisProgress}>
               <line
                 x1={layout.chartRect.x}
@@ -369,16 +359,17 @@ export const LineChart: React.FC<LineChartProps> = ({
                 </g>
               ))}
             </g>
-
             {layout.band && renderBandHeader(layout.band, chrome, activeTheme, axisProgress)}
-
             {layout.events.map((ev, i) => {
               const ratio =
                 layout.chartRect.width > 0
                   ? (ev.x - layout.chartRect.x) / layout.chartRect.width
                   : 0.5;
-              const evStart = drawStart + Math.round(drawDuration * ratio);
-              const evP = revealProgress(frame, evStart, Math.round(fps * 0.25));
+              const evP = revealProgress(
+                frame,
+                drawStart + Math.round(drawDuration * ratio),
+                Math.round(fps * 0.25),
+              );
               return renderEventMarker(
                 ev,
                 layout.chartRect.y,
@@ -389,7 +380,6 @@ export const LineChart: React.FC<LineChartProps> = ({
                 i,
               );
             })}
-
             {drawOrder.map((item) => {
               const lineStyle = resolveLineSeriesStyle(item, hasHighlight, activeTheme, s);
               const p = staggerProgress(frame, item.index, {
@@ -434,7 +424,6 @@ export const LineChart: React.FC<LineChartProps> = ({
                 </g>
               );
             })}
-
             {layout.endLabels.map((end) => {
               const lineFinish =
                 drawStart + end.seriesIndex * seriesStagger + Math.round(drawDuration * 0.85);
@@ -455,6 +444,8 @@ export const LineChart: React.FC<LineChartProps> = ({
                   ? `M ${(end.anchorPoint.x + 8 * s).toFixed(1)} ${end.anchorPoint.y.toFixed(1)} L ${(end.box.x - 6 * s).toFixed(1)} ${end.anchorPoint.y.toFixed(1)}`
                   : null;
               const connectorPath = end.leaderPath ?? directStem;
+              const lineH = Math.round(end.fontSize * 1.12);
+              const lines = end.nameLines.length > 0 ? end.nameLines : [end.nameText];
 
               return (
                 <g key={end.seriesId} opacity={endP}>
@@ -471,21 +462,24 @@ export const LineChart: React.FC<LineChartProps> = ({
                       opacity={isWire ? 1 : 0.75}
                     />
                   )}
-                  <text
-                    x={end.box.x}
-                    y={
-                      end.valueText
-                        ? end.box.y + end.fontSize * 0.85
-                        : end.box.y + end.box.height / 2
-                    }
-                    dominantBaseline={end.valueText ? 'auto' : 'middle'}
-                    fill={lineStyle.nameColor}
-                    fontFamily={activeTheme.fonts.text}
-                    fontSize={end.fontSize}
-                    fontWeight={end.highlighted || isWire ? 700 : 600}
-                  >
-                    {end.nameText}
-                  </text>
+                  {lines.map((ln, idx) => (
+                    <text
+                      key={idx}
+                      x={end.box.x}
+                      y={
+                        end.valueText || lines.length > 1
+                          ? end.box.y + end.fontSize * 0.85 + idx * lineH
+                          : end.box.y + end.box.height / 2
+                      }
+                      dominantBaseline={end.valueText || lines.length > 1 ? 'auto' : 'middle'}
+                      fill={lineStyle.nameColor}
+                      fontFamily={activeTheme.fonts.text}
+                      fontSize={end.fontSize}
+                      fontWeight={end.highlighted || isWire ? 700 : 600}
+                    >
+                      {ln}
+                    </text>
+                  ))}
                   {end.valueText && (
                     <text
                       x={end.box.x}

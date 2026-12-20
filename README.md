@@ -27,10 +27,8 @@ Labels sit on the marks, so there is rarely a legend to decode. One thing is hig
 ## Install
 
 ```bash
-npm install --allow-git=root github:DavidVoitenko/newsplates
+npm install newsplates
 ```
-
-npm 12 blocks installs from git unless you ask for them, hence the flag.
 
 You need `react` and `remotion` in your project.
 

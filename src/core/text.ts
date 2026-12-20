@@ -121,6 +121,62 @@ export const wrapText = (
   return { lines, truncated };
 };
 
+export interface WordWrappedText {
+  lines: string[];
+  width: number;
+  fits: boolean;
+}
+
+/** Wraps text strictly at word boundaries without splitting words or adding ellipsis. */
+export const wrapWords = (
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  maxLines = 2,
+  profile: FontWeightProfile = 'text',
+): WordWrappedText => {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (!clean) return { lines: [], width: 0, fits: true };
+  const limit = Math.max(1, Math.floor(maxLines));
+  const singleW = measureTextWidth(clean, fontSize, profile);
+  if (singleW <= maxWidth) return { lines: [clean], width: singleW, fits: true };
+  const words = clean.split(' ');
+  if (limit === 1 || words.length <= 1) return { lines: [clean], width: singleW, fits: false };
+  if (limit === 2) {
+    let bestLines = [words[0], words.slice(1).join(' ')];
+    let bestMax = Infinity;
+    let bestDiff = Infinity;
+    for (let k = 1; k < words.length; k += 1) {
+      const l1 = words.slice(0, k).join(' ');
+      const l2 = words.slice(k).join(' ');
+      const w1 = measureTextWidth(l1, fontSize, profile);
+      const w2 = measureTextWidth(l2, fontSize, profile);
+      const mx = Math.max(w1, w2);
+      const diff = Math.abs(w1 - w2);
+      if (mx < bestMax - 1e-6 || (Math.abs(mx - bestMax) <= 1e-6 && diff < bestDiff)) {
+        bestMax = mx;
+        bestDiff = diff;
+        bestLines = [l1, l2];
+      }
+    }
+    return { lines: bestLines, width: bestMax, fits: bestMax <= maxWidth };
+  }
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const joined = current ? `${current} ${word}` : word;
+    if (!current || measureTextWidth(joined, fontSize, profile) <= maxWidth) {
+      current = joined;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  const width = lines.reduce((m, l) => Math.max(m, measureTextWidth(l, fontSize, profile)), 0);
+  return { lines, width, fits: lines.length <= limit && width <= maxWidth };
+};
+
 export interface FitTextOptions {
   maxWidth: number;
   preferredSize: number;
@@ -134,6 +190,10 @@ export interface FittedText {
   lines: string[];
   width: number;
   truncated: boolean;
+}
+
+export interface FittedLabel extends FittedText {
+  fits: boolean;
 }
 
 const fitsWithoutBreakingWords = (
@@ -181,6 +241,48 @@ export const fitText = (text: string, options: FitTextOptions): FittedText => {
     0,
   );
   return { fontSize, lines: wrapped.lines, width, truncated: wrapped.truncated };
+};
+
+/**
+ * Fits a label without breaking words or adding ellipsis: word-wraps up to maxLines
+ * at preferredSize, then shrinks down to minSize, returning the required width when
+ * the container itself needs to widen.
+ */
+export const fitLabel = (text: string, options: FitTextOptions): FittedLabel => {
+  const profile = options.profile ?? 'text';
+  const maxLines = Math.max(1, Math.floor(options.maxLines ?? 2));
+  const preferred = Math.max(1, options.preferredSize);
+  const floor = Math.min(preferred, Math.max(1, options.minSize));
+  const pref = wrapWords(text, options.maxWidth, preferred, maxLines, profile);
+  if (pref.fits) {
+    return {
+      fontSize: preferred,
+      lines: pref.lines,
+      width: pref.width,
+      truncated: false,
+      fits: true,
+    };
+  }
+  const minAttempt = wrapWords(text, options.maxWidth, floor, maxLines, profile);
+  if (!minAttempt.fits) {
+    return {
+      fontSize: floor,
+      lines: minAttempt.lines,
+      width: minAttempt.width,
+      truncated: false,
+      fits: false,
+    };
+  }
+  let low = floor;
+  let high = preferred;
+  for (let step = 0; step < 16; step += 1) {
+    const mid = (low + high) / 2;
+    if (wrapWords(text, options.maxWidth, mid, maxLines, profile).fits) low = mid;
+    else high = mid;
+  }
+  const fontSize = Math.floor(low * 2) / 2;
+  const best = wrapWords(text, options.maxWidth, fontSize, maxLines, profile);
+  return { fontSize, lines: best.lines, width: best.width, truncated: false, fits: best.fits };
 };
 
 export interface LabelSlotInput {

@@ -323,7 +323,10 @@ export const RouteMap: React.FC<RouteMapProps> = ({
               <g>
                 {layout.manifestRows.map((row) => {
                   const rp = legProgress(row.index);
-                  const barY = row.rect.y + row.rect.height - 14 * s;
+                  const barY = Math.min(
+                    row.rect.y + row.rect.height - 14 * s,
+                    row.rect.y + layout.labelFontSize * 1.55,
+                  );
                   return (
                     <g key={row.index} opacity={0.35 + 0.65 * rp}>
                       <line
@@ -374,6 +377,41 @@ export const RouteMap: React.FC<RouteMapProps> = ({
                     </g>
                   );
                 })}
+              </g>
+            )}
+
+            {layout.totalRect && layout.manifestRows.length > 0 && (
+              <g opacity={baseP}>
+                <line
+                  x1={layout.totalRect.x}
+                  y1={layout.totalRect.y}
+                  x2={layout.totalRect.x + layout.totalRect.width}
+                  y2={layout.totalRect.y}
+                  stroke={activeTheme.ink}
+                  strokeWidth={2.5 * s}
+                />
+                <text
+                  x={layout.totalRect.x}
+                  y={layout.totalRect.y + layout.totalRect.height * 0.68}
+                  fill={activeTheme.ink}
+                  fontFamily={activeTheme.fonts.text}
+                  fontSize={layout.labelFontSize}
+                  fontWeight={700}
+                >
+                  Total
+                </text>
+                <text
+                  x={layout.totalRect.x + layout.totalRect.width}
+                  y={layout.totalRect.y + layout.totalRect.height * 0.68}
+                  textAnchor="end"
+                  fill={activeTheme.ink}
+                  fontFamily={activeTheme.fonts.figures}
+                  fontSize={Math.round(36 * s)}
+                  fontWeight={700}
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {layout.totalDistanceText}
+                </text>
               </g>
             )}
 

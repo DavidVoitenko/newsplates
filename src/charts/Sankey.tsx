@@ -72,14 +72,12 @@ export const Sankey: React.FC<SankeyProps> = ({
           layout.nodes.some((n) => n.highlighted) || layout.links.some((l) => l.highlighted);
         const start = budget.enterFrame + Math.round(fps * 0.14);
         const sweepP = revealProgress(frame, start + Math.round(fps * 0.2), Math.round(fps * 0.95));
-
         const nodeStyle = new Map(
           layout.nodes.map((node, i) => [
             node.id,
             resolveSeriesStyle(i, node.highlighted, hasHighlight, node.color, activeTheme, idBase),
           ]),
         );
-
         const colXs = [...new Set(layout.nodes.map((n) => n.rect.x))];
 
         return (
@@ -100,7 +98,6 @@ export const Sankey: React.FC<SankeyProps> = ({
                 />
               </clipPath>
             </defs>
-
             {isRuled &&
               colXs.map((cx, i) => (
                 <line
@@ -115,7 +112,6 @@ export const Sankey: React.FC<SankeyProps> = ({
                   opacity={0.7}
                 />
               ))}
-
             <g clipPath={`url(#${idBase}-sweep)`}>
               {layout.links.map((link) => {
                 const srcStyle = nodeStyle.get(link.sourceId)!;
@@ -131,7 +127,6 @@ export const Sankey: React.FC<SankeyProps> = ({
                         ? 0.42
                         : 0.48;
                 const edgeW = Math.max(1.2, (isBlock ? 2.6 : 1.4) * s * srcStyle.strokeMult);
-
                 return (
                   <g key={link.index}>
                     <path
@@ -174,11 +169,9 @@ export const Sankey: React.FC<SankeyProps> = ({
                 );
               })}
             </g>
-
             {layout.nodes.map((node, idx) => {
-              const colDelay = node.column * Math.round(fps * 0.22);
               const p = staggerProgress(frame, idx % 4, {
-                startFrame: start + colDelay,
+                startFrame: start + node.column * Math.round(fps * 0.22),
                 staggerFrames: 2,
                 durationFrames: Math.round(fps * 0.35),
               });
@@ -192,6 +185,8 @@ export const Sankey: React.FC<SankeyProps> = ({
                 node.highlighted ? activeTheme.accent : st.rawColor,
                 activeTheme,
               );
+              const lines = node.labelLines.length > 0 ? node.labelLines : [node.labelText];
+              const lineH = Math.round(node.fontSize * 1.12);
 
               return (
                 <g key={node.id}>
@@ -227,17 +222,20 @@ export const Sankey: React.FC<SankeyProps> = ({
                         strokeWidth={isBlock ? 2 * s : isRuled ? 1 : 0}
                       />
                     )}
-                    <text
-                      x={textX}
-                      y={node.labelBox.y + node.fontSize * 0.88}
-                      textAnchor={node.labelAnchor}
-                      fill={activeTheme.ink}
-                      fontFamily={activeTheme.fonts.text}
-                      fontSize={node.fontSize}
-                      fontWeight={node.highlighted || isBlock ? 700 : 600}
-                    >
-                      {node.labelText}
-                    </text>
+                    {lines.map((ln, lIdx) => (
+                      <text
+                        key={lIdx}
+                        x={textX}
+                        y={node.labelBox.y + node.fontSize * 0.88 + lIdx * lineH}
+                        textAnchor={node.labelAnchor}
+                        fill={activeTheme.ink}
+                        fontFamily={activeTheme.fonts.text}
+                        fontSize={node.fontSize}
+                        fontWeight={node.highlighted || isBlock ? 700 : 600}
+                      >
+                        {ln}
+                      </text>
+                    ))}
                     <text
                       x={textX}
                       y={node.labelBox.y + node.labelBox.height - node.valueFontSize * 0.12}

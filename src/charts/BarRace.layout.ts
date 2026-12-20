@@ -1,7 +1,7 @@
 import { formatNumber, formatTick } from '../core/format';
 import { clamp01, staggerProgress, timelineBudget } from '../core/motion';
 import { computeDomain, linearScale } from '../core/scale';
-import { fitText, measureTextWidth } from '../core/text';
+import { fitLabel, measureTextWidth } from '../core/text';
 import type { Rect, Tick } from '../core/types';
 
 export interface BarRaceEntry {
@@ -11,7 +11,6 @@ export interface BarRaceEntry {
   highlight?: boolean;
   color?: string;
 }
-
 export interface BarRaceStep {
   period: string;
   entries: readonly BarRaceEntry[];
@@ -30,7 +29,6 @@ export interface BarRaceTiming {
   latestEffectEnd: number;
   compressed: boolean;
 }
-
 export interface BarRaceTimingInput {
   durationInFrames: number;
   fps?: number;
@@ -56,6 +54,7 @@ export interface BarRaceRow {
   buildProgress: number;
   barRect: Rect;
   labelText: string;
+  labelLines: string[];
   labelFontSize: number;
   labelBox: Rect;
   valueText: string;
@@ -149,8 +148,7 @@ export const resolveBarRaceTiming = ({
   const avail = Math.max(2, deadline - rowsStart);
   const minRace = segments > 0 ? segments * min.trans + Math.max(0, segments - 1) * min.gap : 0;
   const minBuild = (rows - 1) * min.stagger + min.grow + min.settle;
-  const scaleFactor = avail / Math.max(1, minBuild + minRace);
-  const ratio = Math.min(1, scaleFactor);
+  const ratio = Math.min(1, avail / Math.max(1, minBuild + minRace));
   const buildBudget = Math.min(
     (rows - 1) * nom.stagger + nom.grow + nom.settle,
     Math.max(minBuild * ratio, avail - minRace),
@@ -169,7 +167,6 @@ export const resolveBarRaceTiming = ({
   const buildEnd = rowsStart + rowSpan * rowStagger + growFrames;
   const raceStart = buildEnd + settleFrames;
   const raceBudget = Math.max(0, deadline - raceStart);
-
   const transitionFrames =
     segments > 0
       ? Math.min(
@@ -184,7 +181,6 @@ export const resolveBarRaceTiming = ({
   const segmentFrames = transitionFrames + betweenHoldFrames;
   const latestEffectEnd =
     segments > 0 ? raceStart + (segments - 1) * segmentFrames + transitionFrames : buildEnd;
-
   return {
     rowsStart,
     rowStagger,
@@ -211,40 +207,32 @@ interface EntityMeta {
 const collectEntities = (steps: readonly BarRaceStep[], highlight?: string): EntityMeta[] => {
   const map = new Map<string, EntityMeta>();
   for (const step of steps) {
-    for (const entry of step.entries) {
-      const id = entry.id ?? entry.label;
+    for (const e of step.entries) {
+      const id = e.id ?? e.label;
       const existing = map.get(id);
       if (!existing) {
         map.set(id, {
           id,
-          label: entry.label,
+          label: e.label,
           index: map.size,
-          highlight: entry.highlight === true || highlight === id || highlight === entry.label,
-          color: entry.color,
+          highlight: e.highlight === true || highlight === id || highlight === e.label,
+          color: e.color,
         });
       } else {
-        if (entry.highlight) existing.highlight = true;
-        if (!existing.color && entry.color) existing.color = entry.color;
+        if (e.highlight) existing.highlight = true;
+        if (!existing.color && e.color) existing.color = e.color;
       }
     }
   }
   return Array.from(map.values());
 };
 
-const rankMapForStep = (
-  step: BarRaceStep,
-  entities: readonly EntityMeta[],
-): Map<string, { value: number; rank: number }> => {
+const rankMapForStep = (step: BarRaceStep, entities: readonly EntityMeta[]) => {
   const raw = new Map<string, number>();
-  for (const e of step.entries) {
-    raw.set(e.id ?? e.label, Number.isFinite(e.value) ? e.value : 0);
-  }
-  const scored = entities.map((meta) => ({
-    id: meta.id,
-    index: meta.index,
-    value: raw.get(meta.id) ?? 0,
-  }));
-  scored.sort((a, b) => b.value - a.value || a.index - b.index);
+  for (const e of step.entries) raw.set(e.id ?? e.label, Number.isFinite(e.value) ? e.value : 0);
+  const scored = entities
+    .map((m) => ({ id: m.id, index: m.index, value: raw.get(m.id) ?? 0 }))
+    .sort((a, b) => b.value - a.value || a.index - b.index);
   const out = new Map<string, { value: number; rank: number }>();
   scored.forEach((item, rank) => out.set(item.id, { value: item.value, rank }));
   return out;
@@ -255,11 +243,33 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
   const width = Math.max(200, input.width);
   const height = Math.max(120, input.height);
   const tickFontSize = Math.round(26 * scale);
+  const minFont = tickFontSize;
   const axisY = Math.round(56 * scale);
-  const labelRailW = Math.max(
+  const entities = collectEntities(input.steps, input.highlight);
+  const visibleCount = Math.min(
+    entities.length,
+    Math.max(1, Math.floor(input.maxBars ?? entities.length)),
+  );
+
+  const rankPad = Math.round(40 * scale);
+  let labelRailW = Math.max(
     Math.round(160 * scale),
     Math.min(Math.round(320 * scale), Math.round(width * 0.25)),
   );
+  if (entities.length > 0) {
+    const needed = entities.reduce((maxW, m) => {
+      const f = fitLabel(m.label, {
+        maxWidth: Math.max(40, labelRailW - rankPad),
+        preferredSize: Math.round(32 * scale),
+        minSize: minFont,
+        maxLines: 2,
+        profile: 'text',
+      });
+      return Math.max(maxW, f.fits ? labelRailW : Math.ceil(f.width + rankPad + 2));
+    }, labelRailW);
+    labelRailW = Math.min(Math.round(width * 0.48), needed);
+  }
+
   const railGap = Math.round(18 * scale);
   const plotRect: Rect = {
     x: labelRailW + railGap,
@@ -274,12 +284,6 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
     width: labelRailW,
     height: Math.round(46 * scale),
   };
-
-  const entities = collectEntities(input.steps, input.highlight);
-  const visibleCount = Math.min(
-    entities.length,
-    Math.max(1, Math.floor(input.maxBars ?? entities.length)),
-  );
   const timing = resolveBarRaceTiming({
     durationInFrames: input.durationInFrames,
     fps: input.fps,
@@ -288,7 +292,6 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
     enter: input.enter,
     exit: input.exit,
   });
-
   const allValues = input.steps.flatMap((st) =>
     st.entries.map((e) => (Number.isFinite(e.value) ? e.value : 0)),
   );
@@ -330,8 +333,10 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
   if (segCount > 0 && input.frame >= timing.raceStart) {
     const elapsed = input.frame - timing.raceStart;
     segIdx = Math.min(segCount - 1, Math.floor(elapsed / Math.max(1e-6, timing.segmentFrames)));
-    const local = Math.max(0, elapsed - segIdx * timing.segmentFrames);
-    u = easeInOutCubic(local / Math.max(1e-6, timing.transitionFrames));
+    u = easeInOutCubic(
+      Math.max(0, elapsed - segIdx * timing.segmentFrames) /
+        Math.max(1e-6, timing.transitionFrames),
+    );
   }
   const nextIdx = Math.min(input.steps.length - 1, segIdx + 1);
   const stepA = rankMapForStep(input.steps[segIdx], entities);
@@ -340,20 +345,24 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
   const pitch = plotRect.height / visibleCount;
   const gap = Math.max(8 * scale, Math.min(20 * scale, Math.round(pitch * 0.22)));
   const barH = Math.max(28 * scale, Math.min(104 * scale, pitch - gap));
-  const totalH = visibleCount * barH + (visibleCount - 1) * gap;
-  const startY = plotRect.y + Math.max(0, (plotRect.height - totalH) / 2);
-  const minFont = Math.round(26 * scale);
+  const startY =
+    plotRect.y +
+    Math.max(0, (plotRect.height - (visibleCount * barH + (visibleCount - 1) * gap)) / 2);
   const labelFont = Math.max(minFont, Math.min(Math.round(32 * scale), Math.round(barH * 0.46)));
-  const valueFont = Math.max(minFont, Math.min(Math.round(32 * scale), Math.round(barH * 0.46)));
+  const valueFont = labelFont;
   const pad = Math.round(14 * scale);
 
   const scored = entities
     .map((meta) => {
       const a = stepA.get(meta.id) ?? { value: 0, rank: meta.index };
       const b = stepB.get(meta.id) ?? a;
-      const value = a.value + (b.value - a.value) * u;
-      const rank = a.rank + (b.rank - a.rank) * u;
-      return { meta, a, b, value, rank };
+      return {
+        meta,
+        a,
+        b,
+        value: a.value + (b.value - a.value) * u,
+        rank: a.rank + (b.rank - a.rank) * u,
+      };
     })
     .filter((item) => item.a.rank < visibleCount || item.b.rank < visibleCount);
 
@@ -367,25 +376,25 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
             staggerFrames: timing.rowStagger,
             durationFrames: timing.growFrames,
           });
-    const fullEndX = xScale(value);
-    const barW = Math.abs(fullEndX - zeroX) * buildProgress;
+    const barW = Math.abs(xScale(value) - zeroX) * buildProgress;
     const neg = value < 0;
     const y = startY + rank * (barH + gap);
     const barRect: Rect = { x: neg ? zeroX - barW : zeroX, y, width: barW, height: barH };
     const rowCy = y + barH / 2;
 
-    const fittedLabel = fitText(meta.label, {
-      maxWidth: Math.max(40, labelRailW - Math.round(40 * scale)),
+    const fittedLabel = fitLabel(meta.label, {
+      maxWidth: Math.max(40, labelRailW - rankPad),
       preferredSize: labelFont,
       minSize: minFont,
-      maxLines: 1,
+      maxLines: 2,
       profile: 'text',
     });
+    const labelH = fittedLabel.lines.length * fittedLabel.fontSize * 1.12;
     const labelBox: Rect = {
       x: Math.max(0, labelRailW - fittedLabel.width),
-      y: rowCy - fittedLabel.fontSize * 0.56,
+      y: rowCy - labelH / 2,
       width: fittedLabel.width,
-      height: fittedLabel.fontSize * 1.12,
+      height: labelH,
     };
 
     const valueText = input.formatValue
@@ -426,7 +435,8 @@ export const layoutBarRace = (input: LayoutBarRaceInput): BarRaceLayout => {
       color: meta.color,
       buildProgress,
       barRect,
-      labelText: fittedLabel.lines[0] ?? '',
+      labelText: fittedLabel.lines.join(' '),
+      labelLines: fittedLabel.lines,
       labelFontSize: fittedLabel.fontSize,
       labelBox,
       valueText,

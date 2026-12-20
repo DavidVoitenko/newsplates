@@ -1,7 +1,7 @@
 import { geoGraticule, geoNaturalEarth1, geoPath } from 'd3-geo';
 import { formatNumber, formatTick } from '../core/format';
 import { computeDomain, linearScale } from '../core/scale';
-import { measureTextWidth, truncateText } from '../core/text';
+import { fitLabel, measureTextWidth } from '../core/text';
 import type { FrameStyle, Point, Rect, Theme, Tick } from '../core/types';
 import {
   countryKeyForFeature,
@@ -19,14 +19,12 @@ export interface ChoroplethDatum {
   label?: string;
   highlight?: boolean;
 }
-
 export interface ChoroplethBin {
   index: number;
   min: number;
   max: number;
   rect: Rect;
 }
-
 export interface ChoroplethFeatureLayout {
   key: string;
   name: string;
@@ -37,7 +35,6 @@ export interface ChoroplethFeatureLayout {
   highlighted: boolean;
   centroid: Point | null;
 }
-
 export interface ChoroplethCallout {
   key: string;
   name: string;
@@ -48,7 +45,6 @@ export interface ChoroplethCallout {
   leaderPath: string | null;
   revealIndex: number;
 }
-
 export interface ChoroplethRankRow {
   key: string;
   label: string;
@@ -59,7 +55,6 @@ export interface ChoroplethRankRow {
   rect: Rect;
   revealIndex: number;
 }
-
 export interface ChoroplethLayout {
   width: number;
   height: number;
@@ -77,7 +72,6 @@ export interface ChoroplethLayout {
   callouts: ChoroplethCallout[];
   rankRows: ChoroplethRankRow[];
 }
-
 export interface LayoutChoroplethInput {
   data: readonly ChoroplethDatum[];
   width: number;
@@ -98,7 +92,6 @@ export interface LayoutChoroplethInput {
 }
 
 export type WirePatternKey = 'hatch-0' | 'hatch-1' | 'hatch-2' | 'hatch-3' | 'solid';
-
 export const WIRE_PATTERNS: readonly WirePatternKey[] = [
   'hatch-0',
   'hatch-1',
@@ -125,12 +118,14 @@ export const choroplethBinColor = (binIndex: number, totalBins: number, theme: T
   return ramp[idx] ?? theme.accent;
 };
 
-export const choroplethEmptyFill = (theme: Theme): string => {
-  if (theme.frame === 'block') return theme.paper;
-  if (theme.frame === 'ruled') return '#D6E1E7';
-  if (theme.frame === 'hairline') return '#18211D';
-  return '#D5D7D1';
-};
+export const choroplethEmptyFill = (theme: Theme): string =>
+  theme.frame === 'block'
+    ? theme.paper
+    : theme.frame === 'ruled'
+      ? '#D6E1E7'
+      : theme.frame === 'hairline'
+        ? '#18211D'
+        : '#D5D7D1';
 
 export const choroplethWirePattern = (binIndex: number, totalBins: number): WirePatternKey => {
   if (totalBins <= 1) return 'solid';
@@ -146,22 +141,20 @@ const selectNonOverlappingTicks = (
   gap: number,
 ): Tick[] => {
   if (rawTicks.length <= 2) return [...rawTicks];
-  const widthOf = (t: Tick) => measureTextWidth(t.label, fontSize, 'figures');
+  const wOf = (t: Tick) => measureTextWidth(t.label, fontSize, 'figures');
   const first = rawTicks[0];
   const last = rawTicks[rawTicks.length - 1];
-  if (first.position + widthOf(first) + gap > last.position - widthOf(last)) return [first];
+  if (first.position + wOf(first) + gap > last.position - wOf(last)) return [first];
   const kept: Tick[] = [first];
   for (let i = 1; i < rawTicks.length - 1; i += 1) {
     const cur = rawTicks[i];
     const prev = kept[kept.length - 1];
-    const prevRight =
-      prev === first ? prev.position + widthOf(prev) : prev.position + widthOf(prev) / 2;
-    const curLeft = cur.position - widthOf(cur) / 2;
-    const curRight = cur.position + widthOf(cur) / 2;
-    const lastLeft = last.position - widthOf(last);
-    if (curLeft >= prevRight + gap && curRight + gap <= lastLeft) {
+    const prevRight = prev === first ? prev.position + wOf(prev) : prev.position + wOf(prev) / 2;
+    if (
+      cur.position - wOf(cur) / 2 >= prevRight + gap &&
+      cur.position + wOf(cur) / 2 + gap <= last.position - wOf(last)
+    )
       kept.push(cur);
-    }
   }
   kept.push(last);
   return kept;
@@ -173,18 +166,26 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
   const height = Math.max(180, input.height);
   const frameStyle = input.frameStyle ?? 'top-rule';
   const steps = Math.max(3, Math.min(6, Math.round(input.steps ?? 5)));
-  const tickFontSize = Math.round(26 * s);
-  const labelFontSize = Math.round(26 * s);
+  const portrait = height > width;
   const landscape = width / height >= 1.25;
-  const showTable = frameStyle === 'ruled';
+  const tickFontSize = Math.round(26 * s);
+  const labelFontSize = Math.round((portrait ? 30 : 26) * s);
+  const showTable = frameStyle === 'ruled' || portrait;
   const scaleH = Math.round(74 * s);
-  const gap = Math.round(20 * s);
+  const gap = Math.round((portrait ? 26 : 20) * s);
 
   let mapRect: Rect;
   let scaleRect: Rect;
   let tableRect: Rect | null = null;
 
-  if (showTable && landscape) {
+  if (portrait) {
+    // Full-width world map proportional to NaturalEarth1, with remaining vertical space for top-5 list.
+    const mapH = Math.round(Math.min(height * 0.44, Math.max(height * 0.34, width * 0.56)));
+    mapRect = { x: 0, y: 0, width, height: mapH };
+    scaleRect = { x: 0, y: mapH + gap, width, height: scaleH };
+    const tableY = scaleRect.y + scaleH + gap;
+    tableRect = { x: 0, y: tableY, width, height: Math.max(160, height - tableY) };
+  } else if (showTable && landscape) {
     const tableW = Math.round(Math.max(340 * s, Math.min(460 * s, width * 0.31)));
     const mapW = Math.max(160, width - tableW - gap);
     mapRect = { x: 0, y: 0, width: mapW, height: Math.max(100, height - scaleH - gap) };
@@ -243,33 +244,33 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
   };
   const xScale = linearScale([domain.min, domain.max], [barRect.x, barRect.x + barRect.width]);
   const binSpan = (domain.max - domain.min) / steps;
-
   const bins: ChoroplethBin[] = Array.from({ length: steps }, (_, index) => {
     const bMin = domain.min + index * binSpan;
     const bMax = index === steps - 1 ? domain.max : domain.min + (index + 1) * binSpan;
     const x0 = xScale(bMin);
-    const x1 = xScale(bMax);
     return {
       index,
       min: bMin,
       max: bMax,
-      rect: { x: x0, y: barRect.y, width: Math.max(1, x1 - x0), height: barH },
+      rect: { x: x0, y: barRect.y, width: Math.max(1, xScale(bMax) - x0), height: barH },
     };
   });
-
-  const rawTicks: Tick[] = domain.ticks.map((v) => ({
-    value: v,
-    position: xScale(v),
-    label: formatTick(v, domain.step, {
-      prefix: input.prefix,
-      suffix: input.suffix,
-      compact: input.compact,
-    }),
-  }));
-  const ticks = selectNonOverlappingTicks(rawTicks, tickFontSize, Math.round(16 * s));
+  const ticks = selectNonOverlappingTicks(
+    domain.ticks.map((v) => ({
+      value: v,
+      position: xScale(v),
+      label: formatTick(v, domain.step, {
+        prefix: input.prefix,
+        suffix: input.suffix,
+        compact: input.compact,
+      }),
+    })),
+    tickFontSize,
+    Math.round(16 * s),
+  );
 
   const fc = input.includeAntarctica ? worldCountries : worldCountriesInhabited;
-  const inset = Math.round((frameStyle === 'block' ? 14 : 6) * s);
+  const inset = portrait ? 0 : Math.round((frameStyle === 'block' ? 14 : 6) * s);
   const projection = geoNaturalEarth1().fitExtent(
     [
       [mapRect.x + inset, mapRect.y + inset],
@@ -283,15 +284,15 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
 
   const binFor = (v: number): number => {
     const span = domain.max - domain.min;
-    if (span <= 0) return steps - 1;
-    return Math.max(0, Math.min(steps - 1, Math.floor(((v - domain.min) / span) * steps)));
+    return span <= 0
+      ? steps - 1
+      : Math.max(0, Math.min(steps - 1, Math.floor(((v - domain.min) / span) * steps)));
   };
 
   const features: ChoroplethFeatureLayout[] = fc.features.map((f) => {
     const key = countryKeyForFeature(f);
     const match = byKey.get(key);
     const c = pathGen.centroid(primaryPolygon(f));
-    const centroid = Number.isFinite(c[0]) && Number.isFinite(c[1]) ? { x: c[0], y: c[1] } : null;
     return {
       key,
       name: match?.label ?? f.properties?.name ?? key,
@@ -300,7 +301,7 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
       binIndex: match ? binFor(match.value) : null,
       revealIndex: match ? match.revealIndex : -1,
       highlighted: match?.highlighted ?? false,
-      centroid,
+      centroid: Number.isFinite(c[0]) && Number.isFinite(c[1]) ? { x: c[0], y: c[1] } : null,
     };
   });
 
@@ -336,7 +337,7 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
     }
   }
 
-  const calloutRequests = calloutKeys
+  const calloutReqs = calloutKeys
     .map((key, i) => {
       const feat = byKeyFeature.get(key);
       const info = byKey.get(key);
@@ -352,19 +353,18 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
     })
     .filter((r): r is NonNullable<typeof r> => r !== null);
 
-  const placedCallouts = placeMapLabels({
-    items: calloutRequests,
+  const calloutFs = Math.round(26 * s);
+  const callouts: ChoroplethCallout[] = placeMapLabels({
+    items: calloutReqs,
     bounds: mapRect,
-    fontSize: labelFontSize,
-    subtextSize: labelFontSize,
+    fontSize: calloutFs,
+    subtextSize: calloutFs,
     markerRadius: Math.round(5 * s),
     paddingX: Math.round(12 * s),
     paddingY: Math.round(7 * s),
     gap: Math.round(10 * s),
-    markerPoints: calloutRequests.map((r) => ({ id: r.id, x: r.x, y: r.y })),
-  });
-
-  const callouts: ChoroplethCallout[] = placedCallouts.map((p) => {
+    markerPoints: calloutReqs.map((r) => ({ id: r.id, x: r.x, y: r.y })),
+  }).map((p) => {
     const info = byKey.get(p.id)!;
     return {
       key: p.id,
@@ -380,12 +380,17 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
 
   const rankRows: ChoroplethRankRow[] = [];
   if (tableRect && ranked.length > 0) {
-    const maxRows = landscape ? Math.min(8, ranked.length) : Math.min(4, ranked.length);
-    const cols = landscape ? 1 : 2;
+    const maxRows = portrait
+      ? Math.min(5, ranked.length)
+      : landscape
+        ? Math.min(8, ranked.length)
+        : Math.min(4, ranked.length);
+    const cols = portrait || landscape ? 1 : 2;
     const rowsPerCol = Math.ceil(maxRows / cols);
     const colGap = Math.round(18 * s);
     const colW = (tableRect.width - colGap * (cols - 1)) / cols;
-    const rowH = Math.min(Math.round(72 * s), tableRect.height / Math.max(1, rowsPerCol));
+    const maxRowH = Math.round((portrait ? 140 : 72) * s);
+    const rowH = Math.min(maxRowH, tableRect.height / Math.max(1, rowsPerCol));
     const maxAbs = Math.max(1e-9, ...ranked.slice(0, maxRows).map((r) => Math.abs(r.datum.value)));
     for (let i = 0; i < maxRows; i += 1) {
       const item = ranked[i];
@@ -394,15 +399,16 @@ export const layoutChoropleth = (input: LayoutChoroplethInput): ChoroplethLayout
       const row = i % rowsPerCol;
       const valueText = fmtVal(info.value);
       const valW = measureTextWidth(valueText, labelFontSize, 'figures');
-      const label = truncateText(
-        info.label,
-        Math.max(60, colW - valW - 18 * s),
-        labelFontSize,
-        'text',
-      );
+      const labFit = fitLabel(info.label, {
+        maxWidth: Math.max(60, colW - valW - 18 * s),
+        preferredSize: labelFontSize,
+        minSize: Math.round(26 * s),
+        maxLines: 1,
+        profile: 'text',
+      });
       rankRows.push({
         key: item.key,
-        label,
+        label: labFit.lines[0] ?? info.label,
         value: info.value,
         valueText,
         ratio: Math.abs(info.value) / maxAbs,

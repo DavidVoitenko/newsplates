@@ -95,6 +95,8 @@ export interface RouteMapLayout {
   legs: RouteLegLayout[];
   labels: RouteLabelLayout[];
   manifestRows: RouteManifestRow[];
+  /** Total line under the list of legs in portrait frames. */
+  totalRect: Rect | null;
   totalDistanceKm: number;
   totalDistanceText: string;
   labelFontSize: number;
@@ -228,17 +230,29 @@ export const layoutRouteMap = (input: LayoutRouteMapInput): RouteMapLayout => {
   const frameStyle = input.frameStyle ?? 'top-rule';
   const showDistance = input.showDistance ?? true;
   const landscape = width / height >= 1.25;
-  const labelFontSize = Math.round(26 * s);
+  const portrait = height > width;
+  const labelFontSize = Math.round((portrait ? 30 : 26) * s);
   const markerRadius = Math.round(7.5 * s);
   const gap = Math.round(20 * s);
 
   const ledgerSide = frameStyle === 'ruled' && showDistance && landscape;
-  const ledgerBottom = frameStyle === 'ruled' && showDistance && !landscape;
-  const stripH = showDistance && !ledgerSide && !ledgerBottom ? Math.round(62 * s) : 0;
+  const portraitList = showDistance && portrait;
+  const ledgerBottom = frameStyle === 'ruled' && showDistance && !landscape && !portrait;
+  const stripH =
+    showDistance && !ledgerSide && !ledgerBottom && !portraitList ? Math.round(62 * s) : 0;
 
   let mapRect: Rect;
   let panelRect: Rect | null = null;
-  if (ledgerSide) {
+  let totalRect: Rect | null = null;
+  if (portraitList) {
+    // Full-width world map with the remaining height given to the list of legs.
+    const mapH = Math.round(Math.min(height * 0.44, Math.max(height * 0.34, width * 0.56)));
+    const totalH = Math.round(76 * s);
+    const listY = mapH + gap * 2;
+    mapRect = { x: 0, y: 0, width, height: mapH };
+    panelRect = { x: 0, y: listY, width, height: Math.max(160, height - listY - totalH - gap) };
+    totalRect = { x: 0, y: height - totalH, width, height: totalH };
+  } else if (ledgerSide) {
     const panelW = Math.round(Math.max(340 * s, Math.min(460 * s, width * 0.31)));
     mapRect = { x: 0, y: 0, width: Math.max(160, width - panelW - gap), height };
     panelRect = { x: mapRect.width + gap, y: 0, width: panelW, height };
@@ -401,13 +415,16 @@ export const layoutRouteMap = (input: LayoutRouteMapInput): RouteMapLayout => {
   }));
 
   const manifestRows: RouteManifestRow[] = [];
-  if (panelRect && legs.length > 0 && (ledgerSide || ledgerBottom)) {
+  if (panelRect && legs.length > 0 && (ledgerSide || ledgerBottom || portraitList)) {
     const maxDist = Math.max(1, ...legs.map((l) => l.distanceKm));
-    const cols = ledgerSide ? 1 : 2;
+    const cols = ledgerSide || portraitList ? 1 : 2;
     const rowsPerCol = Math.ceil(legs.length / cols);
     const colGap = Math.round(18 * s);
     const colW = (panelRect.width - colGap * (cols - 1)) / cols;
-    const rowH = Math.min(Math.round(78 * s), panelRect.height / Math.max(1, rowsPerCol));
+    const rowH = Math.min(
+      Math.round((portraitList ? 140 : 78) * s),
+      panelRect.height / Math.max(1, rowsPerCol),
+    );
     legs.forEach((leg, i) => {
       const col = Math.floor(i / rowsPerCol);
       const row = i % rowsPerCol;
@@ -449,6 +466,7 @@ export const layoutRouteMap = (input: LayoutRouteMapInput): RouteMapLayout => {
     legs,
     labels,
     manifestRows,
+    totalRect,
     totalDistanceKm,
     totalDistanceText: `${formatNumber(Math.round(totalDistanceKm))} km`,
     labelFontSize,

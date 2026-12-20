@@ -1,7 +1,7 @@
 import { curveLinear, curveMonotoneX, line as d3Line } from 'd3-shape';
 import { formatNumber, formatTick } from '../core/format';
 import { computeDomain, linearScale } from '../core/scale';
-import { fitText, measureTextWidth, resolveVerticalLabels, truncateText } from '../core/text';
+import { fitLabel, measureTextWidth, resolveVerticalLabels, truncateText } from '../core/text';
 import { contrastInk } from '../core/theme';
 import type { Point, Rect, Theme, Tick } from '../core/types';
 
@@ -12,13 +12,11 @@ export interface LineSeries {
   color?: string;
   highlight?: boolean;
 }
-
 export interface LineEvent {
   index?: number;
   x?: number | string;
   label: string;
 }
-
 export interface LineBand {
   from: number | string;
   to: number | string;
@@ -45,6 +43,7 @@ export interface LineEndLabel {
   highlighted: boolean;
   color?: string;
   nameText: string;
+  nameLines: string[];
   valueText: string;
   fontSize: number;
   valueFontSize: number;
@@ -61,7 +60,6 @@ export interface LineEventLayout {
   box: Rect;
   stemPath: string;
 }
-
 export interface LineBandLayout {
   x: number;
   y: number;
@@ -72,7 +70,6 @@ export interface LineBandLayout {
   labelBox: Rect | null;
   stemPath: string | null;
 }
-
 export interface LineXTick {
   index: number;
   value?: number;
@@ -140,9 +137,7 @@ interface Rgb {
   g: number;
   b: number;
 }
-
 const NUMERIC_LABEL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
-
 const WIRE_SECONDARY_STYLES: readonly { width: number; dash: string }[] = [
   { width: 3.2, dash: '12 7' },
   { width: 2.6, dash: '4 6' },
@@ -152,13 +147,7 @@ const WIRE_SECONDARY_STYLES: readonly { width: number; dash: string }[] = [
 
 const parseHexRgb = (hex: string): Rgb | null => {
   const clean = hex.trim().replace(/^#/, '');
-  const full =
-    clean.length === 3
-      ? clean
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : clean;
+  const full = clean.length === 3 ? clean.replace(/./g, (c) => c + c) : clean;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) return null;
   return {
     r: parseInt(full.slice(0, 2), 16),
@@ -166,42 +155,27 @@ const parseHexRgb = (hex: string): Rgb | null => {
     b: parseInt(full.slice(4, 6), 16),
   };
 };
-
-const toHexChannel = (value: number): string =>
-  Math.max(0, Math.min(255, Math.round(value)))
+const toHex = (v: number): string =>
+  Math.max(0, Math.min(255, Math.round(v)))
     .toString(16)
     .padStart(2, '0')
     .toUpperCase();
-
-const formatHexRgb = (rgb: Rgb): string =>
-  `#${toHexChannel(rgb.r)}${toHexChannel(rgb.g)}${toHexChannel(rgb.b)}`;
-
-const channelToLinear = (channel: number): number => {
-  const s = channel / 255;
+const formatRgb = (c: Rgb): string => `#${toHex(c.r)}${toHex(c.g)}${toHex(c.b)}`;
+const toLin = (c: number): number => {
+  const s = c / 255;
   return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 };
-
-const rgbLuminance = (rgb: Rgb): number =>
-  0.2126 * channelToLinear(rgb.r) +
-  0.7152 * channelToLinear(rgb.g) +
-  0.0722 * channelToLinear(rgb.b);
+const lum = (c: Rgb): number => 0.2126 * toLin(c.r) + 0.7152 * toLin(c.g) + 0.0722 * toLin(c.b);
 
 export const contrastRatio = (fgHex: string, bgHex: string): number => {
   const fg = parseHexRgb(fgHex);
   const bg = parseHexRgb(bgHex);
   if (!fg || !bg) return 1;
-  const l1 = rgbLuminance(fg);
-  const l2 = rgbLuminance(bg);
+  const l1 = lum(fg);
+  const l2 = lum(bg);
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 };
 
-const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => ({
-  r: a.r + (b.r - a.r) * t,
-  g: a.g + (b.g - a.g) * t,
-  b: a.b + (b.b - a.b) * t,
-});
-
-/** Shift a color toward high-contrast ink only as far as needed to satisfy WCAG AA. */
 export const ensureContrastColor = (
   colorHex: string,
   bgHex: string,
@@ -212,27 +186,27 @@ export const ensureContrastColor = (
   const bg = parseHexRgb(bgHex);
   if (!fg || !bg) return fallbackHex;
   if (contrastRatio(colorHex, bgHex) >= minRatio) return colorHex;
-
-  const fallbackRgb = parseHexRgb(fallbackHex);
+  const fb = parseHexRgb(fallbackHex);
   const target: Rgb =
-    fallbackRgb && contrastRatio(fallbackHex, bgHex) >= minRatio
-      ? fallbackRgb
-      : rgbLuminance(bg) > 0.5
+    fb && contrastRatio(fallbackHex, bgHex) >= minRatio
+      ? fb
+      : lum(bg) > 0.5
         ? { r: 0, g: 0, b: 0 }
         : { r: 255, g: 255, b: 255 };
-
   let low = 0;
   let high = 1;
-  let best = formatHexRgb(target);
+  let best = formatRgb(target);
   for (let step = 0; step < 16; step += 1) {
     const mid = (low + high) / 2;
-    const candidate = formatHexRgb(mixRgb(fg, target, mid));
-    if (contrastRatio(candidate, bgHex) >= minRatio) {
-      best = candidate;
+    const cand = formatRgb({
+      r: fg.r + (target.r - fg.r) * mid,
+      g: fg.g + (target.g - fg.g) * mid,
+      b: fg.b + (target.b - fg.b) * mid,
+    });
+    if (contrastRatio(cand, bgHex) >= minRatio) {
+      best = cand;
       high = mid;
-    } else {
-      low = mid;
-    }
+    } else low = mid;
   }
   return best;
 };
@@ -243,8 +217,7 @@ export const resolveLineSeriesStyle = (
   theme: Theme,
   scale = 1,
 ): LineSeriesStyle => {
-  const isWire = theme.frame === 'block';
-  if (isWire) {
+  if (theme.frame === 'block') {
     const isPrimary = hasHighlight ? series.highlighted : series.index === 0;
     const secRank = hasHighlight ? series.secondaryIndex : Math.max(0, series.index - 1);
     const secSpec = WIRE_SECONDARY_STYLES[secRank % WIRE_SECONDARY_STYLES.length];
@@ -259,19 +232,13 @@ export const resolveLineSeriesStyle = (
       valueColor: textColor,
     };
   }
-
   let stroke: string;
-  if (series.color) {
-    stroke = series.color;
-  } else if (series.highlighted) {
-    stroke = theme.accent;
-  } else if (hasHighlight) {
+  if (series.color) stroke = series.color;
+  else if (series.highlighted) stroke = theme.accent;
+  else if (hasHighlight) {
     const palette = theme.series.filter((c) => c !== theme.accent);
     stroke = palette[series.secondaryIndex % Math.max(1, palette.length)] ?? theme.muted;
-  } else {
-    stroke = theme.series[series.index % Math.max(1, theme.series.length)] ?? theme.ink;
-  }
-
+  } else stroke = theme.series[series.index % Math.max(1, theme.series.length)] ?? theme.ink;
   const nameBase = series.highlighted ? stroke : theme.ink;
   return {
     stroke,
@@ -284,9 +251,8 @@ export const resolveLineSeriesStyle = (
 
 export const resolveLineChromeColors = (theme: Theme): LineChromeColors => {
   const isWire = theme.frame === 'block';
-  const isTopRule = theme.frame === 'top-rule';
   const bandLabelBg = isWire ? theme.ink : null;
-  const eventTagBg = isWire ? theme.ink : isTopRule ? theme.accent : null;
+  const eventTagBg = isWire ? theme.ink : theme.frame === 'top-rule' ? theme.accent : null;
   return {
     xTickColor: ensureContrastColor(isWire ? theme.ink : theme.muted, theme.paper, theme.ink, 4.5),
     bandFill: theme.ink,
@@ -304,65 +270,27 @@ export const resolveLineChromeColors = (theme: Theme): LineChromeColors => {
   };
 };
 
-const parseNumericLabel = (label: string | number): number | null => {
+const parseNum = (label: string | number): number | null => {
   if (typeof label === 'number') return Number.isFinite(label) ? label : null;
-  const trimmed = label.trim();
-  if (!trimmed || !NUMERIC_LABEL_RE.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
+  const t = label.trim();
+  if (!t || !NUMERIC_LABEL_RE.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
 };
 
-const formatNumericXTick = (value: number, step: number): string => {
-  const normalized = Math.abs(value) < 1e-12 ? 0 : value;
-  if (Math.abs(normalized) >= 10000) return formatTick(normalized, step);
+const fmtNumTick = (value: number, step: number): string => {
+  const norm = Math.abs(value) < 1e-12 ? 0 : value;
+  if (Math.abs(norm) >= 10000) return formatTick(norm, step);
   const absStep = Math.abs(step);
   const decimals = absStep >= 1 || absStep === 0 ? 0 : Math.min(3, Math.ceil(-Math.log10(absStep)));
-  const sign = normalized < 0 ? '−' : '';
-  return `${sign}${Math.abs(normalized).toFixed(decimals)}`;
-};
-
-const buildCandidateSteps = (span: number, allIntegers: boolean): number[] => {
-  const minExp = Math.floor(Math.log10(span / 12)) - 1;
-  const maxExp = Math.ceil(Math.log10(span)) + 1;
-  const bases = [1, 2, 2.5, 5];
-  const steps: number[] = [];
-  for (let exp = minExp; exp <= maxExp; exp += 1) {
-    const mag = 10 ** exp;
-    for (const base of bases) {
-      const step = Number((base * mag).toPrecision(10));
-      if (allIntegers && !Number.isInteger(step)) continue;
-      if (step > 0 && Number.isFinite(step)) steps.push(step);
-    }
-  }
-  return steps;
-};
-
-const ticksForStep = (xMin: number, xMax: number, step: number): number[] => {
-  const start = Math.ceil((xMin - step * 1e-9) / step) * step;
-  const values: number[] = [];
-  for (let k = 0; k < 24; k += 1) {
-    const raw = start + k * step;
-    if (raw > xMax + step * 1e-9) break;
-    const clean = Math.abs(raw) < 1e-12 ? 0 : Number(raw.toPrecision(12));
-    if (clean >= xMin - step * 1e-9 && clean <= xMax + step * 1e-9) values.push(clean);
-  }
-  return values;
-};
-
-const ticksFitWithoutOverlap = (ticks: readonly LineXTick[], gap: number): boolean => {
-  for (let i = 1; i < ticks.length; i += 1) {
-    const prev = ticks[i - 1].box;
-    const curr = ticks[i].box;
-    if (prev.x + prev.width + gap > curr.x) return false;
-  }
-  return true;
+  return `${norm < 0 ? '−' : ''}${Math.abs(norm).toFixed(decimals)}`;
 };
 
 const selectNumericXTicks = (
   xMin: number,
   xMax: number,
-  allIntegers: boolean,
-  xScale: (value: number) => number,
+  allInts: boolean,
+  xScale: (v: number) => number,
   chartRect: Rect,
   fontSize: number,
   scale: number,
@@ -370,33 +298,43 @@ const selectNumericXTicks = (
   const gap = Math.round(24 * scale);
   const y = chartRect.y + chartRect.height + Math.round(12 * scale);
   const h = Math.round(fontSize * 1.2);
-  const makeTick = (value: number, index: number, step: number): LineXTick => {
-    const label = formatNumericXTick(value, step);
+  const make = (value: number, index: number, step: number): LineXTick => {
+    const label = fmtNumTick(value, step);
     const w = measureTextWidth(label, fontSize, 'figures');
     const x = xScale(value);
     const left = Math.min(chartRect.x + chartRect.width - w, Math.max(chartRect.x, x - w / 2));
     return { index, value, x, label, box: { x: left, y, width: w, height: h } };
   };
-
   const span = xMax - xMin;
-  if (!(span > 0)) return [makeTick(xMin, 0, 1)];
-
+  if (!(span > 0)) return [make(xMin, 0, 1)];
   const maxTicks = Math.max(2, Math.min(8, Math.floor(chartRect.width / Math.max(125 * scale, 1))));
-  const steps = buildCandidateSteps(span, allIntegers);
-  let relaxedFallback: LineXTick[] | null = null;
-
-  for (const step of steps) {
-    const vals = ticksForStep(xMin, xMax, step);
-    if (vals.length < 2) continue;
-    const built = vals.map((v, i) => makeTick(v, i, step));
-    if (!ticksFitWithoutOverlap(built, gap)) continue;
-    if (vals.length <= maxTicks) return built;
-    if (!relaxedFallback) relaxedFallback = built;
+  const minExp = Math.floor(Math.log10(span / 12)) - 1;
+  const maxExp = Math.ceil(Math.log10(span)) + 1;
+  let fallback: LineXTick[] | null = null;
+  const noOverlap = (ts: LineXTick[]) =>
+    ts.every((t, i) => i === 0 || ts[i - 1].box.x + ts[i - 1].box.width + gap <= t.box.x);
+  for (let exp = minExp; exp <= maxExp; exp += 1) {
+    for (const base of [1, 2, 2.5, 5]) {
+      const step = Number((base * 10 ** exp).toPrecision(10));
+      if ((allInts && !Number.isInteger(step)) || !(step > 0)) continue;
+      const start = Math.ceil((xMin - step * 1e-9) / step) * step;
+      const vals: number[] = [];
+      for (let k = 0; k < 24; k += 1) {
+        const raw = start + k * step;
+        if (raw > xMax + step * 1e-9) break;
+        const clean = Math.abs(raw) < 1e-12 ? 0 : Number(raw.toPrecision(12));
+        if (clean >= xMin - step * 1e-9 && clean <= xMax + step * 1e-9) vals.push(clean);
+      }
+      if (vals.length < 2) continue;
+      const built = vals.map((v, i) => make(v, i, step));
+      if (!noOverlap(built)) continue;
+      if (vals.length <= maxTicks) return built;
+      if (!fallback) fallback = built;
+    }
   }
-  if (relaxedFallback) return relaxedFallback;
-
-  const edges = [makeTick(xMin, 0, span), makeTick(xMax, 1, span)];
-  return ticksFitWithoutOverlap(edges, gap) ? edges : [edges[0]];
+  if (fallback) return fallback;
+  const edges = [make(xMin, 0, span), make(xMax, 1, span)];
+  return noOverlap(edges) ? edges : [edges[0]];
 };
 
 const selectCategoryXTicks = (
@@ -410,35 +348,40 @@ const selectCategoryXTicks = (
   const gap = Math.round(22 * scale);
   const y = chartRect.y + chartRect.height + Math.round(12 * scale);
   const h = Math.round(fontSize * 1.2);
-  const makeTick = (index: number): LineXTick => {
-    const raw = String(labels[index] ?? '');
+  const make = (index: number): LineXTick => {
     const label = truncateText(
-      raw,
+      String(labels[index] ?? ''),
       Math.min(chartRect.width * 0.45, 220 * scale),
       fontSize,
       'figures',
     );
     const w = measureTextWidth(label, fontSize, 'figures');
     const x = xAt(index);
-    const left = Math.min(chartRect.x + chartRect.width - w, Math.max(chartRect.x, x - w / 2));
-    return { index, x, label, box: { x: left, y, width: w, height: h } };
+    return {
+      index,
+      x,
+      label,
+      box: {
+        x: Math.min(chartRect.x + chartRect.width - w, Math.max(chartRect.x, x - w / 2)),
+        y,
+        width: w,
+        height: h,
+      },
+    };
   };
-  if (labels.length === 1) return [makeTick(0)];
-
-  const first = makeTick(0);
-  const last = makeTick(labels.length - 1);
+  if (labels.length === 1) return [make(0)];
+  const first = make(0);
+  const last = make(labels.length - 1);
   if (first.box.x + first.box.width + gap > last.box.x) return [first];
-
   const picked: LineXTick[] = [first];
   for (let i = 1; i < labels.length - 1; i += 1) {
-    const cand = makeTick(i);
+    const cand = make(i);
     const prev = picked[picked.length - 1];
     if (
       cand.box.x >= prev.box.x + prev.box.width + gap &&
       cand.box.x + cand.box.width + gap <= last.box.x
-    ) {
+    )
       picked.push(cand);
-    }
   }
   picked.push(last);
   return picked;
@@ -449,19 +392,18 @@ const splitSegments = (
   xAt: (i: number) => number,
   yAt: (v: number) => number,
 ): Point[][] => {
-  const segments: Point[][] = [];
-  let current: Point[] = [];
+  const segs: Point[][] = [];
+  let cur: Point[] = [];
   for (let i = 0; i < values.length; i += 1) {
     const v = values[i];
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      current.push({ x: xAt(i), y: yAt(v) });
-    } else if (current.length > 0) {
-      segments.push(current);
-      current = [];
+    if (typeof v === 'number' && Number.isFinite(v)) cur.push({ x: xAt(i), y: yAt(v) });
+    else if (cur.length > 0) {
+      segs.push(cur);
+      cur = [];
     }
   }
-  if (current.length > 0) segments.push(current);
-  return segments;
+  if (cur.length > 0) segs.push(cur);
+  return segs;
 };
 
 const layoutEndLabels = (
@@ -474,7 +416,8 @@ const layoutEndLabels = (
 ): LineEndLabel[] => {
   const showEndValues = input.showEndValues ?? true;
   const endFontSize = Math.round(28 * scale);
-  const endValueFont = Math.round(26 * scale);
+  const minFont = Math.round(26 * scale);
+  const endValueFont = minFont;
   const railX = chartRect.x + chartRect.width + leaderGap;
   const railAvailW = Math.max(40, width - railX);
 
@@ -492,21 +435,23 @@ const layoutEndLabels = (
             compact: input.compact,
           })
         : '';
-      const nameFit = fitText(s.label, {
+      const nameFit = fitLabel(s.label, {
         maxWidth: railAvailW,
         preferredSize: endFontSize,
-        minSize: Math.round(26 * scale),
-        maxLines: 1,
+        minSize: minFont,
+        maxLines: 2,
         profile: 'text',
       });
       const valW = valueText ? measureTextWidth(valueText, endValueFont, 'figures') : 0;
       const boxW = Math.min(railAvailW, Math.max(nameFit.width, valW));
+      const nameH = nameFit.lines.length * Math.round(nameFit.fontSize * 1.12);
       const boxH = showEndValues
-        ? Math.round(nameFit.fontSize * 1.1 + endValueFont * 1.15)
-        : Math.round(nameFit.fontSize * 1.2);
+        ? nameH + Math.round(endValueFont * 1.15)
+        : Math.max(Math.round(nameFit.fontSize * 1.2), nameH);
       return {
         s,
-        nameText: nameFit.lines[0] ?? '',
+        nameLines: nameFit.lines,
+        nameText: nameFit.lines.join(' '),
         fontSize: nameFit.fontSize,
         valueText,
         boxW,
@@ -540,6 +485,7 @@ const layoutEndLabels = (
       highlighted: item.s.highlighted,
       color: item.s.color,
       nameText: item.nameText,
+      nameLines: item.nameLines,
       valueText: item.valueText,
       fontSize: item.fontSize,
       valueFontSize: endValueFont,
@@ -555,7 +501,7 @@ const layoutTopAnnotations = (
   chartRect: Rect,
   pointCount: number,
   xAt: (i: number) => number,
-  resolveXValue: (value: number | string) => number | null,
+  resolveXValue: (v: number | string) => number | null,
   scale: number,
 ): { events: LineEventLayout[]; band: LineBandLayout | null } => {
   const fontSize = Math.round(26 * scale);
@@ -576,7 +522,7 @@ const layoutTopAnnotations = (
       const centerX = left + bandW / 2;
       const trimmed = (input.band.label ?? '').trim();
       const label = trimmed
-        ? truncateText(trimmed, Math.min(chartRect.width * 0.85, 420 * scale), fontSize, 'text')
+        ? truncateText(trimmed, Math.min(chartRect.width * 0.92, 420 * scale), fontSize, 'text')
         : '';
       const boxW = label
         ? Math.min(chartRect.width, measureTextWidth(label, fontSize, 'text') + padX * 2)
@@ -595,7 +541,7 @@ const layoutTopAnnotations = (
         : xAt(clampedIdx);
     const text = truncateText(
       ev.label,
-      Math.min(chartRect.width * 0.65, 360 * scale),
+      Math.min(chartRect.width * 0.72, 360 * scale),
       fontSize,
       'text',
     );
@@ -604,7 +550,6 @@ const layoutTopAnnotations = (
     return { i, clampedIdx, x, text, boxW };
   });
 
-  // Resolve band and event labels together so neither overlaps in the top strip.
   const resolvedSlots = resolveVerticalLabels(
     slotsInput,
     chartRect.x,
@@ -621,9 +566,6 @@ const layoutTopAnnotations = (
     const stemX = labelBox
       ? Math.min(labelBox.x + labelBox.width - 6, Math.max(labelBox.x + 6, rawBand.centerX))
       : rawBand.centerX;
-    const stemPath = labelBox
-      ? `M ${stemX.toFixed(1)} ${(flagY + flagH).toFixed(1)} L ${rawBand.centerX.toFixed(1)} ${chartRect.y.toFixed(1)}`
-      : null;
     band = {
       x: rawBand.x,
       y: chartRect.y,
@@ -632,7 +574,9 @@ const layoutTopAnnotations = (
       label: rawBand.label,
       labelFontSize: fontSize,
       labelBox,
-      stemPath,
+      stemPath: labelBox
+        ? `M ${stemX.toFixed(1)} ${(flagY + flagH).toFixed(1)} L ${rawBand.centerX.toFixed(1)} ${chartRect.y.toFixed(1)}`
+        : null,
     };
   }
 
@@ -641,17 +585,15 @@ const layoutTopAnnotations = (
     const boxX = slot ? slot.start : Math.max(chartRect.x, ev.x - ev.boxW / 2);
     const boxW = slot ? slot.size : ev.boxW;
     const stemX = Math.min(boxX + boxW - 6, Math.max(boxX + 6, ev.x));
-    const stemPath = `M ${stemX.toFixed(1)} ${(flagY + flagH).toFixed(1)} L ${ev.x.toFixed(1)} ${chartRect.y.toFixed(1)}`;
     return {
       index: ev.clampedIdx,
       x: ev.x,
       label: ev.text,
       fontSize,
       box: { x: boxX, y: flagY, width: boxW, height: flagH },
-      stemPath,
+      stemPath: `M ${stemX.toFixed(1)} ${(flagY + flagH).toFixed(1)} L ${ev.x.toFixed(1)} ${chartRect.y.toFixed(1)}`,
     };
   });
-
   return { events, band };
 };
 
@@ -683,9 +625,27 @@ export const layoutLineChart = (input: LayoutLineChartInput): LineChartLayout =>
   const leftGutter = Math.min(width * 0.24, Math.ceil(widestY + 20 * scale));
   const leaderGap = Math.round(26 * scale);
   const hasSeries = input.series.length > 0;
-  const railW = hasSeries
+  let railW = hasSeries
     ? Math.max(Math.round(180 * scale), Math.min(Math.round(350 * scale), Math.round(width * 0.25)))
     : 0;
+  if (hasSeries) {
+    const minFont = Math.round(26 * scale);
+    const needed = input.series.reduce((maxW, s) => {
+      const f = fitLabel(s.label, {
+        maxWidth: railW,
+        preferredSize: Math.round(28 * scale),
+        minSize: minFont,
+        maxLines: 2,
+        profile: 'text',
+      });
+      return Math.max(maxW, f.fits ? railW : Math.ceil(f.width + 2));
+    }, railW);
+    const maxRail = Math.max(
+      railW,
+      Math.round(width - leftGutter - leaderGap - Math.max(120 * scale, width * 0.35)),
+    );
+    railW = Math.min(maxRail, needed);
+  }
   const hasTopAnnotation = (input.events?.length ?? 0) > 0 || Boolean(input.band?.label?.trim());
   const topBand = hasTopAnnotation ? Math.round(62 * scale) : Math.round(16 * scale);
   const bottomBand = Math.round(52 * scale);
@@ -698,7 +658,7 @@ export const layoutLineChart = (input: LayoutLineChartInput): LineChartLayout =>
   };
 
   const pointCount = Math.max(input.labels.length, ...input.series.map((s) => s.values.length));
-  const parsedLabels = input.labels.map(parseNumericLabel);
+  const parsedLabels = input.labels.map(parseNum);
   const isNumericX =
     input.labels.length > 0 &&
     input.labels.length >= pointCount &&
@@ -717,16 +677,17 @@ export const layoutLineChart = (input: LayoutLineChartInput): LineChartLayout =>
       ? chartRect.x + chartRect.width / 2
       : chartRect.x + (i / (pointCount - 1)) * chartRect.width;
   };
-
   const resolveXValue = (value: number | string): number | null => {
     if (isNumericX) {
-      const parsed = parseNumericLabel(value);
-      if (parsed === null) return null;
-      return xMin === xMax ? chartRect.x + chartRect.width / 2 : numericXScale(parsed);
+      const parsed = parseNum(value);
+      return parsed === null
+        ? null
+        : xMin === xMax
+          ? chartRect.x + chartRect.width / 2
+          : numericXScale(parsed);
     }
-    if (typeof value === 'number' && Number.isFinite(value)) {
+    if (typeof value === 'number' && Number.isFinite(value))
       return xAt(Math.max(0, Math.min(Math.max(0, pointCount - 1), value)));
-    }
     const idx = input.labels.findIndex((label) => String(label) === String(value));
     return idx >= 0 ? xAt(idx) : null;
   };
@@ -757,7 +718,6 @@ export const layoutLineChart = (input: LayoutLineChartInput): LineChartLayout =>
     .x((p) => p.x)
     .y((p) => p.y)
     .curve(input.smooth ? curveMonotoneX : curveLinear);
-
   const hlIndex =
     typeof input.highlight === 'number'
       ? input.highlight
@@ -804,7 +764,6 @@ export const layoutLineChart = (input: LayoutLineChartInput): LineChartLayout =>
     resolveXValue,
     scale,
   );
-
   return {
     width,
     height,

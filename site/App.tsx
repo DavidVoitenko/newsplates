@@ -48,7 +48,7 @@ const THEME_LABELS: Readonly<Record<ThemeName, string>> = {
 };
 
 const FPS = 30;
-const INSTALL_CMD = 'npm install --allow-git=root github:DavidVoitenko/newsplates';
+const INSTALL_CMD = 'npm install newsplates';
 const GITHUB_URL = 'https://github.com/DavidVoitenko/newsplates';
 const MEDIA_FILL_STYLE: CSSProperties = { width: '100%', height: '100%', display: 'block' };
 

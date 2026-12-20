@@ -67,7 +67,7 @@ export const entries: DemoEntry[] = [
             date: '1977',
             position: 1977,
             label: 'Voyager 1 & 2',
-            note: 'Grand Tour probes launched toward the outer planets.',
+            note: 'Probes launched toward the outer planets.',
           },
           {
             date: '1990',

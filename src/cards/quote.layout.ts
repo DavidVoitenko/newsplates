@@ -1,11 +1,10 @@
-import { fitText, measureTextWidth } from '../core/text';
+import { fitLabel, fitText, measureTextWidth } from '../core/text';
 import type { Rect } from '../core/types';
 
 export interface QuoteSegment {
   text: string;
   highlighted: boolean;
 }
-
 export interface QuoteLineLayout {
   text: string;
   segments: QuoteSegment[];
@@ -85,79 +84,109 @@ export const layoutQuote = (input: LayoutQuoteInput): QuoteLayout => {
   const portrait = height > width;
   const wide = width >= 1200 * scale;
 
-  const markSize = Math.round((portrait ? 74 : wide ? 96 : 76) * scale);
+  const markSize = Math.round((portrait ? 112 : wide ? 96 : 76) * scale);
   const gutterX = portrait ? Math.round(16 * scale) : Math.round((wide ? 116 : 82) * scale);
   const padRight = Math.round((portrait ? 16 : 44) * scale);
   const quoteW = Math.max(160, width - gutterX - padRight);
 
   const authorFit = input.author
-    ? fitText(input.author, {
+    ? fitLabel(input.author, {
         maxWidth: quoteW,
-        preferredSize: Math.round(32 * scale),
+        preferredSize: Math.round((portrait ? 42 : 32) * scale),
         minSize: Math.round(26 * scale),
         maxLines: 1,
         profile: 'display',
       })
     : null;
   const roleFit = input.role
-    ? fitText(input.role, {
+    ? fitLabel(input.role, {
         maxWidth: quoteW,
-        preferredSize: Math.round(27 * scale),
+        preferredSize: Math.round((portrait ? 34 : 27) * scale),
         minSize: Math.round(26 * scale),
-        maxLines: 1,
+        maxLines: portrait ? 2 : 1,
         profile: 'text',
       })
     : null;
   const dateFit = input.date
-    ? fitText(input.date, {
+    ? fitLabel(input.date, {
         maxWidth: quoteW,
-        preferredSize: Math.round(26 * scale),
+        preferredSize: Math.round((portrait ? 32 : 26) * scale),
         minSize: Math.round(26 * scale),
         maxLines: 1,
         profile: 'figures',
       })
     : null;
 
-  const attrGap = Math.round(8 * scale);
-  const ruleGap = Math.round(26 * scale);
+  const attrGap = Math.round((portrait ? 14 : 8) * scale);
+  const ruleGap = Math.round((portrait ? 44 : 26) * scale);
   const authorH = authorFit ? Math.round(authorFit.fontSize * 1.2) : 0;
-  const roleH = roleFit ? Math.round(roleFit.fontSize * 1.25) : 0;
+  const roleH = roleFit ? roleFit.lines.length * Math.round(roleFit.fontSize * 1.25) : 0;
   const dateH = dateFit ? Math.round(dateFit.fontSize * 1.2) : 0;
   const hasAttr = Boolean(authorFit || roleFit || dateFit);
+  const ruleOffset = Math.round((portrait ? 24 : 16) * scale);
   const attrTotalH = hasAttr
-    ? ruleGap +
-      Math.round(16 * scale) +
-      authorH +
-      (roleH ? roleH + attrGap : 0) +
-      (dateH ? dateH + attrGap : 0)
+    ? ruleGap + ruleOffset + authorH + (roleH ? roleH + attrGap : 0) + (dateH ? dateH + attrGap : 0)
     : 0;
-  const topMarkH = portrait ? markSize + Math.round(14 * scale) : 0;
+  const topMarkH = portrait ? markSize + Math.round(20 * scale) : 0;
   const availQuoteH = Math.max(
     Math.round(90 * scale),
-    height - topMarkH - attrTotalH - Math.round(24 * scale),
+    height - topMarkH - attrTotalH - Math.round((portrait ? 64 : 24) * scale),
   );
 
-  const maxLines = portrait ? 9 : wide ? 5 : 6;
-  const preferredSize = Math.round((portrait ? 50 : wide ? 58 : 48) * scale);
+  const maxLines = portrait ? 14 : wide ? 5 : 6;
   const minSize = Math.round(26 * scale);
-  let fitted = fitText(input.quote.trim(), {
-    maxWidth: quoteW,
-    preferredSize,
-    minSize,
-    maxLines,
-    profile: 'display',
-  });
-  let lineHeight = Math.round(fitted.fontSize * 1.26);
-  if (fitted.lines.length * lineHeight > availQuoteH && fitted.lines.length > 0) {
-    const capped = Math.max(minSize, Math.floor(availQuoteH / (fitted.lines.length * 1.26)));
-    fitted = fitText(input.quote.trim(), {
+  let fitted: { fontSize: number; lines: string[]; width: number };
+  let lineHeight: number;
+
+  if (portrait) {
+    // Pick the largest font size (targeting >= 64px at 1080x1920) whose word-wrapped block fills the vertical canvas cleanly.
+    const cleanQuote = input.quote.trim();
+    const maxFs = Math.round(92 * scale);
+    let best = fitLabel(cleanQuote, {
       maxWidth: quoteW,
-      preferredSize: capped,
+      preferredSize: minSize,
       minSize,
       maxLines,
       profile: 'display',
     });
-    lineHeight = Math.round(fitted.fontSize * 1.26);
+    for (let fs = maxFs; fs >= minSize; fs -= 2) {
+      const cand = fitLabel(cleanQuote, {
+        maxWidth: quoteW,
+        preferredSize: fs,
+        minSize: fs,
+        maxLines,
+        profile: 'display',
+      });
+      const lh = Math.round(cand.fontSize * 1.22);
+      if (cand.fits && cand.lines.length * lh <= availQuoteH) {
+        best = cand;
+        break;
+      }
+    }
+    fitted = best;
+    lineHeight = Math.round(fitted.fontSize * 1.22);
+  } else {
+    const preferredSize = Math.round((wide ? 58 : 48) * scale);
+    let f = fitText(input.quote.trim(), {
+      maxWidth: quoteW,
+      preferredSize,
+      minSize,
+      maxLines,
+      profile: 'display',
+    });
+    lineHeight = Math.round(f.fontSize * 1.26);
+    if (f.lines.length * lineHeight > availQuoteH && f.lines.length > 0) {
+      const capped = Math.max(minSize, Math.floor(availQuoteH / (f.lines.length * 1.26)));
+      f = fitText(input.quote.trim(), {
+        maxWidth: quoteW,
+        preferredSize: capped,
+        minSize,
+        maxLines,
+        profile: 'display',
+      });
+      lineHeight = Math.round(f.fontSize * 1.26);
+    }
+    fitted = f;
   }
 
   const quoteH = Math.max(lineHeight, fitted.lines.length * lineHeight);
@@ -174,8 +203,7 @@ export const layoutQuote = (input: LayoutQuoteInput): QuoteLayout => {
       };
 
   const quoteY = startY + topMarkH;
-  const joined = fitted.lines.join(' ');
-  const fullMask = buildHighlightMask(joined, input.highlight ?? []);
+  const fullMask = buildHighlightMask(fitted.lines.join(' '), input.highlight ?? []);
   let offset = 0;
   const lines: QuoteLineLayout[] = fitted.lines.map((line, i) => {
     const slice = fullMask.slice(offset, offset + line.length);
@@ -193,11 +221,11 @@ export const layoutQuote = (input: LayoutQuoteInput): QuoteLayout => {
   const ruleRect: Rect = {
     x: gutterX,
     y: ruleY,
-    width: Math.min(quoteW, Math.round((wide ? 220 : 180) * scale)),
+    width: Math.min(quoteW, Math.round((wide ? 220 : portrait ? 240 : 180) * scale)),
     height: Math.max(3, Math.round(5 * scale)),
   };
 
-  let attrY = ruleY + Math.round(16 * scale);
+  let attrY = ruleY + ruleOffset;
   let authorBox: Rect | null = null;
   if (authorFit) {
     authorBox = { x: gutterX, y: attrY, width: quoteW, height: authorH };
@@ -208,10 +236,9 @@ export const layoutQuote = (input: LayoutQuoteInput): QuoteLayout => {
     roleBox = { x: gutterX, y: attrY, width: quoteW, height: roleH };
     attrY += roleH + attrGap;
   }
-  let dateBox: Rect | null = null;
-  if (dateFit) {
-    dateBox = { x: gutterX, y: attrY, width: quoteW, height: dateH };
-  }
+  const dateBox: Rect | null = dateFit
+    ? { x: gutterX, y: attrY, width: quoteW, height: dateH }
+    : null;
 
   return {
     width,
@@ -223,13 +250,13 @@ export const layoutQuote = (input: LayoutQuoteInput): QuoteLayout => {
     quoteBox,
     lines,
     ruleRect,
-    authorText: authorFit?.lines[0] ?? null,
+    authorText: authorFit ? authorFit.lines.join(' ') : null,
     authorFontSize: authorFit?.fontSize ?? Math.round(30 * scale),
     authorBox,
-    roleText: roleFit?.lines[0] ?? null,
+    roleText: roleFit ? roleFit.lines.join(' ') : null,
     roleFontSize: roleFit?.fontSize ?? Math.round(26 * scale),
     roleBox,
-    dateText: dateFit?.lines[0] ?? null,
+    dateText: dateFit ? dateFit.lines.join(' ') : null,
     dateFontSize: dateFit?.fontSize ?? Math.round(26 * scale),
     dateBox,
   };

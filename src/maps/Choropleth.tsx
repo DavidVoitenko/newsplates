@@ -373,7 +373,10 @@ export const Choropleth: React.FC<ChoroplethProps> = ({
                     staggerFrames: Math.max(2, Math.round(fps * 0.06)),
                     durationFrames: Math.max(10, Math.round(fps * 0.35)),
                   });
-                  const barY = row.rect.y + row.rect.height - 14 * s;
+                  const barY = Math.min(
+                    row.rect.y + row.rect.height - 14 * s,
+                    row.rect.y + layout.labelFontSize * 1.55,
+                  );
                   const barW = Math.max(0, row.rect.width * row.ratio * rp);
                   return (
                     <g key={row.key} opacity={rp}>
